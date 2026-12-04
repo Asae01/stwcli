@@ -46,6 +46,14 @@ PROCESS_NAMES = {"calc": "CalculatorApp.exe", "ms-settings:": "SystemSettings.ex
 PROTECTED = {"explorer.exe", "dwm.exe", "winlogon.exe", "csrss.exe", "svchost.exe",
              "lsass.exe", "python.exe", "pythonw.exe"}
 
+RISKY_EXTENSIONS = {
+    ".exe", ".msi", ".msp", ".bat", ".cmd", ".com", ".scr", ".pif", ".cpl", ".msc", ".ps1", ".psm1",
+    ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".reg", ".lnk", ".url", ".jar",
+    ".py", ".pyw", ".appref-ms", ".application", ".gadget", ".inf", ".sys", ".dll",
+    ".docm", ".xlsm", ".pptm", ".chm", ".iso", ".img", ".vhd", ".vhdx", ".diagcab",
+    ".settingcontent-ms", ".library-ms", ".search-ms", ".mht", ".mhtml",
+}
+
 VK_VOLUME = {"mute": 0xAD, "down": 0xAE, "up": 0xAF}
 
 
@@ -166,13 +174,33 @@ def find_path(target, roots=None, dirs_only=False, max_depth=4, time_limit=8.0):
     return best_path if best_score >= 0.75 else None
 
 
-def open_path(path):
+def is_risky(path):
+    return Path(path).suffix.lower() in RISKY_EXTENSIONS
+
+
+def reveal(path):
+    if sys.platform == "win32":
+        subprocess.Popen(["explorer", f"/select,{path}"])
+    else:
+        _shell_open(Path(path).parent)
+
+
+def _shell_open(path):
     if sys.platform == "win32":
         os.startfile(str(path))
     elif sys.platform == "darwin":
         subprocess.Popen(["open", str(path)])
     else:
         subprocess.Popen(["xdg-open", str(path)])
+
+
+def open_path(path):
+    path = Path(path)
+    if path.is_file() and is_risky(path):
+        reveal(path)
+        return False
+    _shell_open(path)
+    return True
 
 
 def open_url(url):

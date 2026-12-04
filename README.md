@@ -24,10 +24,18 @@ stwcli --wake "hey jarvis"           # use your own wake phrase
 stwcli --model small.en              # more accurate, a bit slower
 stwcli run "find me downloads folder"   # test without a mic
 stwcli --no-island                   # listen without the overlay
+stwcli start                         # run in the background, no terminal window
+stwcli autostart on                  # start automatically when you log in
 stwcli --lang ms                     # give commands in Malay
 ```
 
-Quit by saying **"exit"**, right-clicking the island, or pressing **Ctrl+C**.
+Quit by saying **"exit"**, right-clicking the island, pressing **Ctrl+C**, or from the tray icon.
+
+### Tray icon
+
+While it runs, stwcli has a tray icon (bottom-right, near the clock). From it you can:
+pause/resume listening, turn on *Start with Windows*, open the config, or quit.
+The island shows a grey dot while paused.
 
 ## Things you can say
 
@@ -49,7 +57,15 @@ Start with the wake phrase (default **"hey computer"**), then:
 | lock the pc | locks Windows |
 | exit | quits stwcli |
 
-The first run downloads the speech models (about 200 MB) into your user cache folder.
+You don't have to use these exact words. If a sentence doesn't match the rules above, stwcli compares
+its *meaning* to example commands with a small offline model, so these work too:
+
+- "I want to see my downloads"
+- "I'm done with Spotify"
+- "play some lofi music on YouTube"
+- "I can't hear anything" (volume up)
+
+The first run downloads the speech models (about 225 MB) into your user cache folder.
 
 ## Config
 
@@ -79,6 +95,12 @@ reddit = "https://www.reddit.com/search/?q={}"
 - `stwcli/commands.py` works out what you meant and opens the folder or app.
 - `stwcli/island.py` draws the pill with Pillow and shows it as a per-pixel transparent window, so the edges are smooth.
 - `stwcli/config.py` loads your config file.
+- `stwcli/semantic.py` understands commands by meaning, using a small offline model (all-MiniLM-L6-v2, about 23 MB).
+- `stwcli/tray.py` and `stwcli/autostart.py` handle the tray icon and starting with Windows.
+
+## Security
+
+See [SECURITY.md](SECURITY.md). In short: everything runs offline, and voice can never run programs or arbitrary commands.
 - `stwcli/cli.py` connects them: the listener runs on a background thread, the island on the main thread.
 
 To add your own app, add a line to `APPS` in `commands.py`, e.g. `"spotify": "spotify"`.

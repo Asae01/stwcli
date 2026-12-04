@@ -2,6 +2,7 @@ import collections
 import json
 import os
 import queue
+import threading
 
 import numpy as np
 import sounddevice as sd
@@ -26,12 +27,13 @@ def _rms(block):
 
 
 class Listener:
-    def __init__(self, wake="hey computer", model="base.en", language="en"):
+    def __init__(self, wake="hey computer", model="base.en", language="en", paused=None):
         if language != "en" and model.endswith(".en"):
             model = model[:-3]
         self.wake = wake.lower().strip()
         self.language = language
         self.threshold = 500.0
+        self.paused = paused or threading.Event()
 
         vosk.SetLogLevel(-1)
         self.wake_model = vosk.Model(lang="en-us")
@@ -74,6 +76,9 @@ class Listener:
         rec = vosk.KaldiRecognizer(self.wake_model, RATE, json.dumps([self.wake, "[unk]"]))
         while True:
             data = self._next().tobytes()
+            if self.paused.is_set():
+                rec.Reset()
+                continue
             if rec.AcceptWaveform(data):
                 heard = json.loads(rec.Result()).get("text", "")
             else:

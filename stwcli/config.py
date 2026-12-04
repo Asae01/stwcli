@@ -43,6 +43,10 @@ wake = "hey computer"
 model = "base.en"     # tiny.en, base.en, small.en, medium.en
 language = "en"
 
+# turn off actions you don't want voice to trigger:
+# open, close, web, volume, lock, screenshot
+disabled_actions = []
+
 # "what you say" = 'path'   (single quotes so backslashes work)
 [folders]
 # "my project" = 'C:\\Users\\you\\Documents\\stwcli'
@@ -77,6 +81,7 @@ class Config:
     apps: dict = field(default_factory=lambda: dict(BUILTIN_APPS))
     websites: dict = field(default_factory=lambda: dict(BUILTIN_WEBSITES))
     search: dict = field(default_factory=lambda: dict(BUILTIN_SEARCH))
+    disabled_actions: set = field(default_factory=set)
 
 
 def _lower_keys(d):
@@ -103,6 +108,7 @@ def load():
     cfg.wake = str(data.get("wake", cfg.wake)).lower()
     cfg.model = str(data.get("model", cfg.model))
     cfg.language = str(data.get("language", cfg.language))
+    cfg.disabled_actions = {str(a).lower() for a in data.get("disabled_actions", [])}
     cfg.folders.update(_lower_keys(data.get("folders", {})))
     cfg.apps.update(_lower_keys(data.get("apps", {})))
     cfg.websites.update(_lower_keys(data.get("websites", {})))

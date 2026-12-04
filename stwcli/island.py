@@ -11,6 +11,7 @@ SUPERSAMPLE = 3
 
 COLORS = {
     "idle": (48, 209, 88),
+    "paused": (142, 142, 147),
     "listening": (48, 209, 88),
     "thinking": (10, 132, 255),
     "searching": (255, 159, 10),
@@ -152,6 +153,7 @@ class Island:
         self.q = queue.Queue()
         self.mic_level = 0.0
         self.state, self.text, self.hide_at = "idle", "", None
+        self.rest = "idle"
         self.tw, self.th = self.idle_w, self.idle_h
         self.cw, self.ch = self.idle_w, self.idle_h
         self.vw = self.vh = 0.0
@@ -186,7 +188,9 @@ class Island:
 
     def _apply(self, state, text, hold):
         self.state = state
-        if state == "idle" or not text:
+        if state in ("idle", "paused"):
+            self.rest = state
+        if state in ("idle", "paused") or not text:
             self.text = ""
             self.tw, self.th = self.idle_w, self.idle_h
         else:
@@ -231,7 +235,7 @@ class Island:
             return
         now = time.monotonic()
         if self.hide_at and now >= self.hide_at:
-            self._apply("idle", "", None)
+            self._apply(self.rest, "", None)
 
         animating = self._spring() or self.state in ANIMATED
         if animating or self.dirty:
@@ -272,7 +276,7 @@ class Island:
         color = COLORS[self.state]
         state = self.state
 
-        if state == "idle":
+        if state in ("idle", "paused"):
             r = 3.2 * u
             d.ellipse([right_x - r, cy - r, right_x + r, cy + r], fill=color)
         elif state == "listening":
