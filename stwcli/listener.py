@@ -1,14 +1,24 @@
-"""Microphone -> text. Records with sounddevice, recognises with Google's free web API."""
 import collections
+import json
+import os
+import queue
 
 import numpy as np
 import sounddevice as sd
-import speech_recognition as sr
 
-RequestError = sr.RequestError
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
-RATE = 16000                 # samples per second
-BLOCK = int(RATE * 0.05)     # 50 ms chunks
+import vosk
+from faster_whisper import WhisperModel
+
+RATE = 16000
+BLOCK_SECONDS = 0.05
+BLOCK = int(RATE * BLOCK_SECONDS)
+
+COMMAND_HINT = (
+    "open, find, show, launch, search for, downloads folder, documents, desktop, "
+    "pictures, music, videos, notepad, calculator, chrome, settings, exit"
+)
 
 
 def _rms(block):
@@ -16,44 +26,88 @@ def _rms(block):
 
 
 class Listener:
-    def __init__(self, language="en-US"):
+    def __init__(self, wake="hey computer", model="base.en", language="en"):
+        if language != "en" and model.endswith(".en"):
+            model = model[:-3]
+        self.wake = wake.lower().strip()
         self.language = language
-        self.r = sr.Recognizer()
         self.threshold = 500.0
-        sd.check_input_settings(samplerate=RATE, channels=1, dtype="int16")  # fails early if no mic
+
+        vosk.SetLogLevel(-1)
+        self.wake_model = vosk.Model(lang="en-us")
+        self.whisper = WhisperModel(model, device="cpu", compute_type="int8")
+
+        self.blocks = queue.Queue()
+        self.stream = sd.InputStream(samplerate=RATE, channels=1, dtype="int16",
+                                     blocksize=BLOCK, callback=self._on_audio)
+
+    def __enter__(self):
+        self.stream.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stream.stop()
+        self.stream.close()
+
+    def _on_audio(self, data, frames, time_info, status):
+        self.blocks.put(data.copy())
+
+    def _next(self):
+        return self.blocks.get()
+
+    def _flush(self):
+        while True:
+            try:
+                self.blocks.get_nowait()
+            except queue.Empty:
+                return
 
     def calibrate(self, seconds=1.0):
-        """Measure background noise so it knows what 'silence' sounds like."""
-        audio = sd.rec(int(RATE * seconds), samplerate=RATE, channels=1, dtype="int16")
-        sd.wait()
-        self.threshold = max(_rms(audio) * 2.5, 300.0)
+        self._flush()
+        levels = [_rms(self._next()) for _ in range(int(seconds / BLOCK_SECONDS))]
+        self.threshold = max(float(np.median(levels)) * 2.5, 300.0)
 
-    def listen_once(self, on_heard=None, silence=0.7, max_len=6.0):
-        """Block until you say something; return the text, or None if unclear."""
-        pre_roll = collections.deque(maxlen=6)        # keep ~0.3 s before speech starts
-        frames, speaking, quiet_blocks = [], False, 0
-        silence_blocks = int(silence / 0.05)
-        max_blocks = int(max_len / 0.05)
+    def wait_for_wake(self):
+        self._flush()
+        # restricting the grammar to the wake phrase makes Vosk fast and hard to fool;
+        # "[unk]" soaks up every other word so normal speech doesn't match
+        rec = vosk.KaldiRecognizer(self.wake_model, RATE, json.dumps([self.wake, "[unk]"]))
+        while True:
+            data = self._next().tobytes()
+            if rec.AcceptWaveform(data):
+                heard = json.loads(rec.Result()).get("text", "")
+            else:
+                heard = json.loads(rec.PartialResult()).get("partial", "")
+            if self.wake in heard:
+                return
 
-        with sd.InputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=BLOCK) as stream:
-            while True:
-                block, _ = stream.read(BLOCK)
-                loud = _rms(block) > self.threshold
-                if not speaking:
-                    pre_roll.append(block.copy())
-                    if loud:
-                        speaking = True
-                        frames.extend(pre_roll)
-                    continue
-                frames.append(block.copy())
-                quiet_blocks = 0 if loud else quiet_blocks + 1
-                if quiet_blocks >= silence_blocks or len(frames) >= max_blocks:
-                    break
+    def record_command(self, start_timeout=5.0, silence=0.8, max_len=8.0):
+        pre_roll = collections.deque(maxlen=4)
+        frames, quiet, waited = [], 0, 0
+        while True:
+            block = self._next()
+            loud = _rms(block) > self.threshold
+            if not frames:
+                pre_roll.append(block)
+                if loud:
+                    frames.extend(pre_roll)
+                else:
+                    waited += 1
+                    if waited * BLOCK_SECONDS >= start_timeout:
+                        return None
+                continue
+            frames.append(block)
+            quiet = 0 if loud else quiet + 1
+            if quiet * BLOCK_SECONDS >= silence or len(frames) * BLOCK_SECONDS >= max_len:
+                break
+        return np.concatenate(frames).flatten().astype(np.float32) / 32768.0
 
-        if on_heard:
-            on_heard()
-        audio = sr.AudioData(np.concatenate(frames).tobytes(), RATE, 2)
-        try:
-            return self.r.recognize_google(audio, language=self.language)
-        except sr.UnknownValueError:
-            return None
+    def transcribe(self, audio):
+        segments, _ = self.whisper.transcribe(
+            audio,
+            language=self.language,
+            beam_size=1,
+            initial_prompt=COMMAND_HINT,
+            condition_on_previous_text=False,
+        )
+        return " ".join(s.text for s in segments).strip()
