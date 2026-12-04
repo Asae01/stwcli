@@ -81,12 +81,15 @@ class Listener:
             if self.wake in heard:
                 return
 
-    def record_command(self, start_timeout=5.0, silence=0.8, max_len=8.0):
+    def record_command(self, on_level=None, start_timeout=5.0, silence=0.8, max_len=8.0):
         pre_roll = collections.deque(maxlen=4)
         frames, quiet, waited = [], 0, 0
         while True:
             block = self._next()
-            loud = _rms(block) > self.threshold
+            level = _rms(block)
+            if on_level:
+                on_level(level / (self.threshold * 4))
+            loud = level > self.threshold
             if not frames:
                 pre_roll.append(block)
                 if loud:

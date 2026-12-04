@@ -4,18 +4,19 @@ import sys
 import threading
 import time
 import tkinter as tk
-import tkinter.font as tkfont
 
-KEY = "#010203"
-PILL = "#000000"
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageTk
+
+SUPERSAMPLE = 3
 
 COLORS = {
-    "idle": "#30d158",
-    "listening": "#30d158",
-    "thinking": "#0a84ff",
-    "searching": "#ff9f0a",
-    "success": "#30d158",
-    "error": "#ff453a",
+    "idle": (48, 209, 88),
+    "listening": (48, 209, 88),
+    "thinking": (10, 132, 255),
+    "searching": (255, 159, 10),
+    "success": (48, 209, 88),
+    "error": (255, 69, 58),
+    "heard": (255, 255, 255),
 }
 ANIMATED = {"listening", "thinking", "searching"}
 
@@ -29,6 +30,104 @@ def _enable_dpi_awareness():
             pass
 
 
+def _load_font(size):
+    for name in ("seguisb.ttf", "segoeui.ttf", "SF-Pro-Text-Semibold.otf", "DejaVuSans-Bold.ttf", "Arial.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size)
+
+
+class _LayeredSurface:
+    """Shows an RGBA image as a per-pixel-alpha window (Windows UpdateLayeredWindow)."""
+
+    def __init__(self, root):
+        import ctypes
+        from ctypes import wintypes as wt
+
+        class BLENDFUNCTION(ctypes.Structure):
+            _fields_ = [("op", ctypes.c_ubyte), ("flags", ctypes.c_ubyte),
+                        ("alpha", ctypes.c_ubyte), ("format", ctypes.c_ubyte)]
+
+        class BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG),
+                        ("biPlanes", wt.WORD), ("biBitCount", wt.WORD), ("biCompression", wt.DWORD),
+                        ("biSizeImage", wt.DWORD), ("biXPelsPerMeter", wt.LONG),
+                        ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD), ("biClrImportant", wt.DWORD)]
+
+        self.ct, self.wt = ctypes, wt
+        self.BLENDFUNCTION, self.BITMAPINFOHEADER = BLENDFUNCTION, BITMAPINFOHEADER
+        u, g = ctypes.windll.user32, ctypes.windll.gdi32
+        self.u, self.g = u, g
+
+        # 64-bit handles get truncated without explicit types
+        u.GetParent.restype = wt.HWND
+        u.GetParent.argtypes = [wt.HWND]
+        u.GetWindowLongW.restype = wt.LONG
+        u.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
+        u.SetWindowLongW.restype = wt.LONG
+        u.SetWindowLongW.argtypes = [wt.HWND, ctypes.c_int, wt.LONG]
+        u.GetDC.restype = wt.HDC
+        u.GetDC.argtypes = [wt.HWND]
+        u.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
+        u.UpdateLayeredWindow.argtypes = [wt.HWND, wt.HDC, ctypes.POINTER(wt.POINT), ctypes.POINTER(wt.SIZE),
+                                          wt.HDC, ctypes.POINTER(wt.POINT), wt.COLORREF,
+                                          ctypes.POINTER(BLENDFUNCTION), wt.DWORD]
+        g.CreateCompatibleDC.restype = wt.HDC
+        g.CreateCompatibleDC.argtypes = [wt.HDC]
+        g.CreateDIBSection.restype = wt.HBITMAP
+        g.CreateDIBSection.argtypes = [wt.HDC, ctypes.c_void_p, wt.UINT,
+                                       ctypes.POINTER(ctypes.c_void_p), wt.HANDLE, wt.DWORD]
+        g.SelectObject.restype = wt.HGDIOBJ
+        g.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]
+        g.DeleteObject.argtypes = [wt.HGDIOBJ]
+        g.DeleteDC.argtypes = [wt.HDC]
+
+        root.update_idletasks()
+        self.hwnd = u.GetParent(root.winfo_id())
+        GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = -20, 0x80000, 0x80, 0x08000000
+        style = u.GetWindowLongW(self.hwnd, GWL_EXSTYLE)
+        u.SetWindowLongW(self.hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+
+    def show(self, img, x, y):
+        ct, wt, u, g = self.ct, self.wt, self.u, self.g
+        w, h = img.size
+        r, gr, b, a = img.split()
+        premultiplied = Image.merge("RGBA", (ImageChops.multiply(b, a), ImageChops.multiply(gr, a),
+                                             ImageChops.multiply(r, a), a))
+        data = premultiplied.tobytes()
+
+        header = self.BITMAPINFOHEADER(ct.sizeof(self.BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+        screen_dc = u.GetDC(None)
+        mem_dc = g.CreateCompatibleDC(screen_dc)
+        bits = ct.c_void_p()
+        bitmap = g.CreateDIBSection(mem_dc, ct.byref(header), 0, ct.byref(bits), None, 0)
+        ct.memmove(bits, data, len(data))
+        old = g.SelectObject(mem_dc, bitmap)
+
+        blend = self.BLENDFUNCTION(0, 0, 255, 1)
+        u.UpdateLayeredWindow(self.hwnd, screen_dc, ct.byref(wt.POINT(x, y)), ct.byref(wt.SIZE(w, h)),
+                              mem_dc, ct.byref(wt.POINT(0, 0)), 0, ct.byref(blend), 2)
+
+        g.SelectObject(mem_dc, old)
+        g.DeleteObject(bitmap)
+        g.DeleteDC(mem_dc)
+        u.ReleaseDC(None, screen_dc)
+
+
+class _TkSurface:
+    def __init__(self, root):
+        self.label = tk.Label(root, bd=0, bg="black")
+        self.label.pack()
+
+    def show(self, img, x, y):
+        flat = Image.new("RGBA", img.size, (0, 0, 0, 255))
+        flat.alpha_composite(img)
+        self.photo = ImageTk.PhotoImage(flat)
+        self.label.configure(image=self.photo)
+
+
 class Island:
     def __init__(self):
         _enable_dpi_awareness()
@@ -36,36 +135,35 @@ class Island:
         self.root.title("stwcli")
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
-        self.root.configure(bg=KEY)
-        if sys.platform == "win32":
-            self.root.attributes("-transparentcolor", KEY)
 
         s = self.s = self.root.winfo_fpixels("1i") / 96.0
-        self.max_w = int(440 * s)
-        self.win_h = int(52 * s)
-        self.idle_w, self.idle_h = 110 * s, 28 * s
-        self.active_h = 40 * s
+        self.W, self.H = int(480 * s), int(56 * s)
+        self.x = (self.root.winfo_screenwidth() - self.W) // 2
+        self.y = int(6 * s)
+        self.root.geometry(f"{self.W}x{self.H}+{self.x}+{self.y}")
 
-        sw = self.root.winfo_screenwidth()
-        self.root.geometry(f"{self.max_w}x{self.win_h}+{(sw - self.max_w) // 2}+{int(6 * s)}")
+        self.font = _load_font(int(14 * s))
+        self.idle_w, self.idle_h = 112 * s, 30 * s
+        self.active_h = 38 * s
 
-        self.canvas = tk.Canvas(self.root, width=self.max_w, height=self.win_h,
-                                bg=KEY, highlightthickness=0, bd=0)
-        self.canvas.pack()
-        self.font = tkfont.Font(family="Segoe UI Semibold", size=11)
-
-        self.canvas.bind("<Button-3>", lambda e: self.quit())
+        self.surface = _LayeredSurface(self.root) if sys.platform == "win32" else _TkSurface(self.root)
+        self.root.bind("<Button-3>", lambda e: self.quit())
 
         self.q = queue.Queue()
-        self.state, self.text = "idle", ""
+        self.mic_level = 0.0
+        self.state, self.text, self.hide_at = "idle", "", None
         self.tw, self.th = self.idle_w, self.idle_h
         self.cw, self.ch = self.idle_w, self.idle_h
-        self.hide_at = None
-        self.t = 0
+        self.vw = self.vh = 0.0
+        self.t0 = self.last_lift = time.monotonic()
+        self.dirty = True
         self.root.after(16, self._tick)
 
     def set(self, state, text="", hold=None):
         self.q.put(("set", state, text, hold))
+
+    def level(self, value):
+        self.mic_level = max(0.0, min(1.0, value))
 
     def quit(self):
         self.q.put(("quit",))
@@ -73,16 +171,33 @@ class Island:
     def run(self):
         self.root.mainloop()
 
+    def _layout(self, state):
+        h = self.active_h
+        if state == "heard":
+            return h * 0.5, h * 0.5
+        return h * 0.42, h * 0.42 + 30 * self.s
+
+    def _fit(self, text, max_w):
+        if self.font.getlength(text) <= max_w:
+            return text
+        while text and self.font.getlength(text + "…") > max_w:
+            text = text[:-1]
+        return text + "…"
+
     def _apply(self, state, text, hold):
-        self.state, self.text = state, text
+        self.state = state
         if state == "idle" or not text:
+            self.text = ""
             self.tw, self.th = self.idle_w, self.idle_h
         else:
-            sample = text + ("..." if state in ANIMATED else "")
-            w = self.font.measure(sample) + self.active_h + 30 * self.s
-            self.tw = min(max(w, 160 * self.s), self.max_w - 4)
+            _, text_x = self._layout(state)
+            right_pad = self.active_h * 0.5
+            self.text = self._fit(text, self.W - text_x - right_pad - 4)
+            w = text_x + self.font.getlength(self.text) + right_pad
+            self.tw = max(w, 150 * self.s)
             self.th = self.active_h
         self.hide_at = time.monotonic() + hold if hold else None
+        self.dirty = True
 
     def _drain(self):
         while True:
@@ -95,63 +210,100 @@ class Island:
                 raise SystemExit
             self._apply(*msg[1:])
 
+    def _spring(self):
+        moving = False
+        for axis in ("w", "h"):
+            cur, target, vel = getattr(self, "c" + axis), getattr(self, "t" + axis), getattr(self, "v" + axis)
+            vel = (vel + (target - cur) * 0.16) * 0.68
+            cur += vel
+            if abs(target - cur) < 0.3 and abs(vel) < 0.3:
+                cur, vel = target, 0.0
+            else:
+                moving = True
+            setattr(self, "c" + axis, cur)
+            setattr(self, "v" + axis, vel)
+        return moving
+
     def _tick(self):
         try:
             self._drain()
         except SystemExit:
             return
-        if self.hide_at and time.monotonic() >= self.hide_at:
+        now = time.monotonic()
+        if self.hide_at and now >= self.hide_at:
             self._apply("idle", "", None)
 
-        self.cw += (self.tw - self.cw) * 0.22
-        self.ch += (self.th - self.ch) * 0.22
-        self.t += 1
-        self._draw()
+        animating = self._spring() or self.state in ANIMATED
+        if animating or self.dirty:
+            self.surface.show(self._render(now - self.t0), self.x, self.y)
+            self.dirty = False
 
-        if self.t % 60 == 0:
+        if now - self.last_lift > 2:
             self.root.attributes("-topmost", True)
-            self.root.lift()
-        self.root.after(16, self._tick)
+            self.last_lift = now
+        self.root.after(16 if animating else 50, self._tick)
 
-    def _draw(self):
-        c, s = self.canvas, self.s
-        c.delete("all")
+    def _render(self, t):
+        s, S = self.s, SUPERSAMPLE
+        u = s * S
+        img = Image.new("RGBA", (self.W * S, self.H * S), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+
         w, h = self.cw, self.ch
-        x0 = (self.max_w - w) / 2
-        y0 = 4 * s
-        x1, y1 = x0 + w, y0 + h
-        cy = (y0 + y1) / 2
+        x0, y0 = (self.W - w) / 2, 2 * s
+        cy = y0 + h / 2
+        d.rounded_rectangle([x0 * S, y0 * S, (x0 + w) * S, (y0 + h) * S], radius=h * S / 2, fill=(0, 0, 0, 255))
 
-        c.create_oval(x0, y0, x0 + h, y1, fill=PILL, outline=PILL)
-        c.create_oval(x1 - h, y0, x1, y1, fill=PILL, outline=PILL)
-        c.create_rectangle(x0 + h / 2, y0, x1 - h / 2, y1, fill=PILL, outline=PILL)
+        icon_left, text_x = self._layout(self.state)
+        self._draw_icon(d, (x0 + icon_left + 11 * s) * S, cy * S, (x0 + w - h / 2) * S, u, t)
 
-        color = COLORS.get(self.state, "#ffffff")
-        if self.state == "idle":
-            r = (2.5 + 0.8 * math.sin(self.t / 25)) * s
-            cx = x1 - h / 2 - 2 * s
-            c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=color, outline="")
-            return
+        img = img.resize((self.W, self.H), Image.LANCZOS)
 
-        pulse = 1 + 0.3 * math.sin(self.t / 5) if self.state in ANIMATED else 1
-        r = 4.5 * s * pulse
-        cx = x0 + h / 2 + 4 * s
-        c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=color, outline="")
+        if self.text:
+            fade = max(0.0, 1 - abs(self.tw - self.cw) / (24 * s))
+            if fade > 0.05:
+                peak = 170 if self.state == "heard" else 255
+                v = int(peak * fade)
+                ImageDraw.Draw(img).text((x0 + text_x, cy), self.text, font=self.font,
+                                         fill=(v, v, v, 255), anchor="lm")
+        return img
 
-        if self.text and abs(self.tw - self.cw) < 14 * s:
-            txt = self.text
-            if self.state in ANIMATED:
-                txt += "." * (1 + (self.t // 18) % 3)
-            c.create_text(cx + 14 * s, cy, text=txt, anchor="w",
-                          fill="#ffffff", font=self.font)
+    def _draw_icon(self, d, cx, cy, right_x, u, t):
+        color = COLORS[self.state]
+        state = self.state
+
+        if state == "idle":
+            r = 3.2 * u
+            d.ellipse([right_x - r, cy - r, right_x + r, cy + r], fill=color)
+        elif state == "listening":
+            bar_w, gap, lo, hi = 2.6 * u, 2.2 * u, 3 * u, 18 * u
+            left = cx - (5 * bar_w + 4 * gap) / 2
+            for i in range(5):
+                wobble = 0.55 + 0.45 * math.sin(t * 9 + i * 1.3)
+                bar_h = lo + (hi - lo) * min(1.0, self.mic_level * 1.6 * wobble + 0.08 * wobble)
+                bx = left + i * (bar_w + gap)
+                d.rounded_rectangle([bx, cy - bar_h / 2, bx + bar_w, cy + bar_h / 2], radius=bar_w / 2, fill=color)
+        elif state in ("thinking", "searching"):
+            r = 7 * u
+            start = (t * 420) % 360
+            d.arc([cx - r, cy - r, cx + r, cy + r], start, start + 270, fill=color, width=int(2.4 * u))
+        elif state == "success":
+            pts = [(cx - 6 * u, cy), (cx - 2 * u, cy + 4.5 * u), (cx + 6.5 * u, cy - 5 * u)]
+            d.line(pts, fill=color, width=int(2.6 * u), joint="curve")
+        elif state == "error":
+            k = 5 * u
+            d.line([(cx - k, cy - k), (cx + k, cy + k)], fill=color, width=int(2.6 * u))
+            d.line([(cx - k, cy + k), (cx + k, cy - k)], fill=color, width=int(2.6 * u))
 
 
 class NullIsland:
-
     def __init__(self):
         self._done = threading.Event()
 
     def set(self, state, text="", hold=None):
+        pass
+
+    def level(self, value):
         pass
 
     def quit(self):

@@ -31,24 +31,54 @@ Quit by saying **"exit"**, right-clicking the island, or pressing **Ctrl+C**.
 
 ## Things you can say
 
+Start with the wake phrase (default **"hey computer"**), then:
+
 | Say | What happens |
 |---|---|
 | find me downloads folder | opens Downloads |
 | open my documents / desktop / pictures / music / videos | opens that folder |
 | show me the First Project folder | searches your home folder, then opens it |
-| open notepad / calculator / chrome / settings / task manager | launches the app |
+| open my resume | finds a file called resume and opens it |
+| open notepad / calculator / chrome / settings | launches the app |
+| open youtube / github / gmail | opens the website |
+| search youtube for lofi music | YouTube search |
+| google how to cook rice | Google search |
+| close chrome | closes the app |
+| volume up / volume down / mute | changes the volume |
+| take a screenshot | saves to Pictures\Screenshots |
+| lock the pc | locks Windows |
 | exit | quits stwcli |
 
-Say the wake phrase first (default **"hey computer"**). The island turns green and shows
-`Listening...`, then say your command. You can also say it all in one go.
-
 The first run downloads the speech models (about 200 MB) into your user cache folder.
+
+## Config
+
+Run `stwcli config` to open your config file (`%APPDATA%\stwcli\config.toml`).
+Add your own folders, apps, websites and search sites there:
+
+```toml
+wake = "hey computer"
+model = "base.en"
+
+[folders]
+"my project" = 'C:\Users\you\Documents\stwcli'
+
+[apps]
+spotify = "spotify"
+
+[websites]
+"my school" = "https://example.edu"
+
+[search]
+reddit = "https://www.reddit.com/search/?q={}"
+```
 
 ## How it works
 
 - `stwcli/listener.py` listens for the wake phrase with [Vosk](https://alphacephei.com/vosk/), then transcribes the command with [faster-whisper](https://github.com/SYSTRAN/faster-whisper). Both run locally.
 - `stwcli/commands.py` works out what you meant and opens the folder or app.
-- `stwcli/island.py` draws the black pill at the top of the screen (Tkinter).
+- `stwcli/island.py` draws the pill with Pillow and shows it as a per-pixel transparent window, so the edges are smooth.
+- `stwcli/config.py` loads your config file.
 - `stwcli/cli.py` connects them: the listener runs on a background thread, the island on the main thread.
 
 To add your own app, add a line to `APPS` in `commands.py`, e.g. `"spotify": "spotify"`.

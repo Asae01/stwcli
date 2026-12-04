@@ -4,15 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stwcli"
-version = "0.1.0"
+version = "0.2.0"
 description = "Say The Word CLI - voice control for your PC with a Dynamic Island style indicator"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "sounddevice>=0.5",
     "numpy",
     "vosk>=0.3.45",
     "faster-whisper>=1.1",
+    "pillow>=10.1",
 ]
 
 [project.scripts]
