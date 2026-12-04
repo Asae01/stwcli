@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stwcli"
+version = "0.1.0"
+description = "Say The Word CLI - voice control for your PC with a Dynamic Island style indicator"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "SpeechRecognition>=3.11",
+    "PyAudio>=0.2.14",
+]
+
+[project.scripts]
+stwcli = "stwcli.cli:main"
+
+[tool.setuptools]
+packages = ["stwcli"]
