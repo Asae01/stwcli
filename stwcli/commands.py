@@ -140,6 +140,7 @@ def _norm(s):
 
 def find_path(target, roots=None, dirs_only=False, max_depth=4, time_limit=8.0):
     want = _norm(target)
+    want_words = re.findall(r"[a-z0-9]+", target.lower())
     if not want:
         return None
     best_score, best_path = 0.0, None
@@ -161,11 +162,15 @@ def find_path(target, roots=None, dirs_only=False, max_depth=4, time_limit=8.0):
                     continue
             except OSError:
                 continue
-            have = _norm(name if is_dir else Path(name).stem)
+            stem = name if is_dir else Path(name).stem
+            have = _norm(stem)
             if have == want:
                 return Path(e.path)
             score = difflib.SequenceMatcher(None, want, have).ratio()
-            if len(want) >= 4 and want in have:
+            # "first project" should match "First Project v2" but not a long name that
+            # merely mentions one of the words, like "Lecture 6 - Google Slides"
+            name_words = re.findall(r"[a-z0-9]+", stem.lower())
+            if all(w in name_words for w in want_words) and len(name_words) <= len(want_words) + 2:
                 score = max(score, 0.85)
             if score > best_score:
                 best_score, best_path = score, Path(e.path)

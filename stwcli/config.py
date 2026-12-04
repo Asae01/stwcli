@@ -1,6 +1,7 @@
 import os
 import sys
 import tomllib
+from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -98,6 +99,7 @@ def ensure_exists():
 
 def load():
     cfg = Config()
+    _add_search_homepages(cfg)
     path = ensure_exists()
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -113,4 +115,12 @@ def load():
     cfg.apps.update(_lower_keys(data.get("apps", {})))
     cfg.websites.update(_lower_keys(data.get("websites", {})))
     cfg.search.update(_lower_keys(data.get("search", {})))
+    _add_search_homepages(cfg)
     return cfg
+
+
+def _add_search_homepages(cfg):
+    for site, url in cfg.search.items():
+        if site not in cfg.websites:
+            parts = urlsplit(url)
+            cfg.websites[site] = f"{parts.scheme}://{parts.netloc}"
