@@ -26,7 +26,6 @@ stwcli run "find me downloads folder"   # test without a mic
 stwcli --no-island                   # listen without the overlay
 stwcli start                         # run in the background, no terminal window
 stwcli autostart on                  # start automatically when you log in
-stwcli --lang ms                     # give commands in Malay
 ```
 
 Quit by saying **"exit"**, right-clicking the island, pressing **Ctrl+C**, or from the tray icon.
